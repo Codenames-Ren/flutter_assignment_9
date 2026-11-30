@@ -30,6 +30,7 @@ const (
 	channelID		   = "high_importance_channel"
 )
 
+//go:embed index.html
 var indexHTML string
 var tmpl = template.Must(template.New("index").Parse(indexHTML))
 
@@ -73,7 +74,7 @@ func loadServiceAccount() (*ServiceAccount, error) {
 	return  &sa, nil
 }
 
-func b64url(b []byte) string { return base64.RawStdEncoding.EncodeToString(b) }
+func b64url(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func getAccessToken(sa *ServiceAccount) (string, error) {
 	tokenMu.Lock()

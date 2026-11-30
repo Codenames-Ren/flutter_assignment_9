@@ -13,4 +13,4 @@ di aplikasi flutter yang terpasang di emulator atau android (menggunakan adb usb
 
 ## Screenshot
 
-<img src="assets/screenshots/ss1.png" alt="Hasil"/>
+<img src="/assets/screenshot/ss1.png" alt="Hasil"/>

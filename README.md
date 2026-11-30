@@ -1,17 +1,16 @@
-# flutter_assignment_9
+# Tugas 9 - Mobile Programming : Flutter
 
-A new Flutter project.
+Nama : Bayu Sukma <br>
+NIM : 1124160034<br>
+Kelas : TI24SE-3<br>
 
-## Getting Started
+## Rincian
 
-This project is a starting point for a Flutter application.
+<p> Mengkonfigurasikan Firebase Notification pada aplikasi flutter dan mengirimkan 
+notifikasi dari backend server. </o>
+<p> Tujuan : Memastikan notifikasi yang dikirim melalui backend server dapat muncul
+di aplikasi flutter yang terpasang di emulator atau android (menggunakan adb usb debug) </p>
 
-A few resources to get you started if this is your first Flutter project:
+## Screenshot
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+<img src="assets/screenshots/ss1.png" alt="Hasil"/>

@@ -3,11 +3,20 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_assignment_9/api/api_service.dart';
+import 'package:flutter_assignment_9/models/activity.dart';
+import 'package:flutter_assignment_9/models/app_notification.dart';
+import 'package:flutter_assignment_9/models/chat.dart';
 import 'package:flutter_assignment_9/models/user_profile.dart';
+import 'package:flutter_assignment_9/screens/chat_list_screens.dart';
+import 'package:flutter_assignment_9/screens/chat_room_screen.dart';
+import 'package:flutter_assignment_9/screens/contact_screens.dart';
 import 'package:flutter_assignment_9/screens/inbox_screen.dart';
+import 'package:flutter_assignment_9/screens/notification_detail_screen.dart';
 import 'package:flutter_assignment_9/screens/profile_screens.dart';
 import 'package:flutter_assignment_9/service/fcm_token_card.dart';
 import 'package:flutter_assignment_9/service/notification_service.dart';
+import 'package:flutter_assignment_9/widget/chat_widgets.dart';
+import 'package:flutter_assignment_9/widget/dashboard_widget.dart';
 
 class DashboardScreen extends StatefulWidget {
   final User user;
@@ -20,15 +29,28 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   late Future<UserProfile> _profileFuture;
-  int _unread = 0;
+
+  NotificationPage? _notifs;
+  ChatList? _chats;
+
   StreamSubscription? _messageSub;
+  Timer? _refreshTimer;
+
+  int get _unread => _notifs?.unreadCount ?? 0;
+  int get _chatUnread => _chats?.totalUnread ?? 0;
 
   @override
   void initState() {
     super.initState();
+
     _profileFuture = _syncWithBackend();
-    // Ada notifikasi masuk saat aplikasi dibuka → perbarui badge
+
     _messageSub = NotificationService.onForegroundMessage.listen(
+      (_) => _loadUnread(),
+    );
+
+    _refreshTimer = Timer.periodic(
+      const Duration(seconds: 30),
       (_) => _loadUnread(),
     );
   }
@@ -36,6 +58,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void dispose() {
     _messageSub?.cancel();
+    _refreshTimer?.cancel();
     super.dispose();
   }
 
@@ -44,34 +67,62 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     try {
       final token = await NotificationService.getToken();
-      if (token != null) await ApiService.registerDevice(token);
+      if (token != null) {
+        await ApiService.registerDevice(token);
+      }
     } on ApiException catch (e) {
       debugPrint('[API] Gagal mendaftarkan device: $e');
     }
 
     _loadUnread();
+
     return profile;
   }
 
   Future<void> _loadUnread() async {
     try {
-      final page = await ApiService.getNotifications(unreadOnly: true);
-      if (mounted) setState(() => _unread = page.unreadCount);
+      final page = await ApiService.getNotifications();
+
+      if (mounted) {
+        setState(() => _notifs = page);
+      }
     } on ApiException catch (e) {
-      debugPrint('[API] Gagal memuat jumlah belum dibaca: $e');
+      debugPrint('[API] Gagal memuat notifikasi: $e');
+    }
+
+    try {
+      final chats = await ApiService.getChats();
+
+      if (mounted) {
+        setState(() => _chats = chats);
+      }
+    } on ApiException catch (e) {
+      debugPrint('[API] Gagal memuat jumlah chat belum dibaca: $e');
     }
   }
 
-  void _retry() => setState(() => _profileFuture = _syncWithBackend());
+  void _retry() {
+    setState(() => _profileFuture = _syncWithBackend());
+  }
 
   Future<void> _logout() async {
     try {
       final token = await NotificationService.getToken();
-      if (token != null) await ApiService.unregisterDevice(token);
+
+      if (token != null) {
+        await ApiService.unregisterDevice(token);
+      }
     } on ApiException catch (e) {
       debugPrint('[API] Gagal menghapus device: $e');
     }
+
     await FirebaseAuth.instance.signOut();
+  }
+
+  Future<void> _go(Widget page) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+
+    _loadUnread();
   }
 
   Future<void> _openProfile(UserProfile profile) async {
@@ -79,152 +130,331 @@ class _DashboardScreenState extends State<DashboardScreen> {
       context,
       MaterialPageRoute(builder: (_) => ProfileScreen(profile: profile)),
     );
-    if (updated != null) {
+
+    if (updated != null && mounted) {
       setState(() => _profileFuture = Future.value(updated));
     }
   }
 
-  Future<void> _openInbox() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const InboxScreen()),
+  Future<void> _openInbox() => _go(const InboxScreen());
+
+  Future<void> _openChats() => _go(const ChatListScreen());
+
+  Future<void> _openActivity(RecentActivity activity) {
+    if (activity.kind == ActivityKind.chat) {
+      final chat = activity.chat!;
+
+      return _go(
+        ChatRoomScreen(
+          chatId: chat.id,
+          title: chat.title,
+          avatarSeed: chat.peer?.id ?? chat.id,
+        ),
+      );
+    }
+
+    return _go(
+      NotificationDetailScreen(data: activity.notification!.toDetailMap()),
     );
-    _loadUnread();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Dashboard'),
-        actions: [
-          IconButton(
-            tooltip: 'Kotak Masuk',
-            onPressed: _openInbox,
-            icon: Badge(
-              isLabelVisible: _unread > 0,
-              label: Text('$_unread'),
-              child: const Icon(Icons.notifications),
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.logout),
-            onPressed: _logout,
-            tooltip: 'Logout',
-          ),
-        ],
-      ),
-      body: FutureBuilder<UserProfile>(
-        future: _profileFuture,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.cloud_off, size: 64, color: Colors.grey),
-                    const SizedBox(height: 12),
-                    Text(
-                      snapshot.error.toString(),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    ElevatedButton(
-                      onPressed: _retry,
-                      child: const Text('Coba lagi'),
-                    ),
-                  ],
+  Future<void> _markAllRead() async {
+    try {
+      await ApiService.markAllAsRead();
+      await _loadUnread();
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Semua notifikasi ditandai sudah dibaca')),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  void _showInfo(UserProfile? profile) {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: Text(profile?.displayName ?? widget.user.email ?? '-'),
+                subtitle: Text(
+                  '${widget.user.email ?? ''} • ${profile?.role ?? '-'}',
                 ),
               ),
-            );
-          }
-          return _buildProfile(snapshot.data!);
-        },
-      ),
-    );
-  }
-
-  Widget _buildProfile(UserProfile p) {
-    final photo = p.photoUrl ?? widget.user.photoURL;
-    return ListView(
-      padding: const EdgeInsets.all(24),
-      children: [
-        Center(
-          child: CircleAvatar(
-            radius: 48,
-            backgroundImage: photo != null ? NetworkImage(photo) : null,
-            child: photo == null
-                ? Text(
-                    p.displayName[0].toUpperCase(),
-                    style: const TextStyle(fontSize: 36),
-                  )
-                : null,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          p.displayName,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-        ),
-        Text(p.email, textAlign: TextAlign.center),
-        const SizedBox(height: 16),
-        if (!p.isComplete)
-          Card(
-            color: Colors.orange.shade50,
-            child: ListTile(
-              leading: const Icon(Icons.info, color: Colors.orange),
-              title: const Text('Lengkapi profil Anda'),
-              subtitle: const Text('NIM dan Program Studi belum diisi'),
-              onTap: () => _openProfile(p),
-            ),
-          ),
-        Card(
-          elevation: 2,
-          child: Column(
-            children: [
-              _row('NIM', p.nim),
-              _row('Program Studi', p.prodi),
-              _row('Angkatan', p.angkatan?.toString()),
-              _row('No. HP', p.phone),
-              _row('Role', p.role),
+              const ExpansionTile(
+                leading: Icon(Icons.vpn_key_outlined),
+                title: Text('Info teknis: FCM Token'),
+                children: [FcmTokenCard()],
+              ),
               ListTile(
-                trailing: const Icon(Icons.edit),
-                title: const Text('Ubah profil'),
-                onTap: () => _openProfile(p),
+                leading: const Icon(Icons.logout, color: Colors.red),
+                title: const Text(
+                  'Logout',
+                  style: TextStyle(color: Colors.red),
+                ),
+                onTap: () {
+                  Navigator.pop(context);
+                  _logout();
+                },
               ),
             ],
           ),
         ),
-        Card(
-          elevation: 2,
-          child: ListTile(
-            leading: const Icon(Icons.inbox),
-            title: const Text('Kotak Masuk'),
-            subtitle: Text(
-              _unread > 0 ? '$_unread belum dibaca' : 'Semua sudah dibaca',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _openInbox,
-          ),
-        ),
-        const SizedBox(height: 8),
-        const ExpansionTile(
-          title: Text('Info teknis: FCM Token'),
-          children: [FcmTokenCard()],
-        ),
-      ],
+      ),
     );
   }
 
-  Widget _row(String label, String? value) => ListTile(
-    dense: true,
-    title: Text(label, style: const TextStyle(color: Colors.grey)),
-    trailing: Text(value ?? '-', style: const TextStyle(fontSize: 15)),
-  );
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<UserProfile>(
+      future: _profileFuture,
+      builder: (context, snapshot) {
+        final profile = snapshot.data;
+
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Dashboard'),
+            actions: [
+              IconButton(
+                tooltip: 'Chat',
+                onPressed: _openChats,
+                icon: Badge(
+                  isLabelVisible: _chatUnread > 0,
+                  backgroundColor: ChatColors.accent,
+                  label: Text('$_chatUnread'),
+                  child: const Icon(Icons.chat),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Info & Logout',
+                onPressed: () => _showInfo(profile),
+                icon: const Icon(Icons.info_outline),
+              ),
+            ],
+          ),
+          body: _buildBody(snapshot),
+        );
+      },
+    );
+  }
+
+  Widget _buildBody(AsyncSnapshot<UserProfile> snapshot) {
+    if (snapshot.connectionState == ConnectionState.waiting) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (snapshot.hasError) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off, size: 64, color: Colors.grey),
+              const SizedBox(height: 12),
+              Text(snapshot.error.toString(), textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              ElevatedButton(onPressed: _retry, child: const Text('Coba lagi')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final profile = snapshot.data!;
+
+    final activities = RecentActivity.merge(
+      chats: _chats?.items ?? const [],
+      notifications: _notifs?.items ?? const [],
+    );
+
+    return RefreshIndicator(
+      onRefresh: _loadUnread,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        children: [
+          _header(profile),
+          const SizedBox(height: 16),
+
+          DashboardCard(
+            onTap: _openChats,
+            child: Row(
+              children: [
+                const IconBubble(icon: Icons.chat),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Chat',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        _chatUnread > 0
+                            ? '$_chatUnread pesan belum dibaca'
+                            : 'Kirim pesan ke teman & dosen',
+                        style: const TextStyle(color: Colors.black54),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right, color: Colors.black45),
+              ],
+            ),
+          ),
+
+          const SectionTitle('Statistik'),
+
+          Row(
+            children: [
+              Expanded(
+                child: StatCard(
+                  icon: Icons.bar_chart,
+                  value: '$_chatUnread',
+                  label: 'Pesan belum dibaca',
+                  caption: '${_chats?.items.length ?? 0} percakapan',
+                  onTap: _openChats,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: StatCard(
+                  icon: Icons.insights,
+                  color: Colors.orange.shade800,
+                  value: '$_unread',
+                  label: 'Notifikasi baru',
+                  caption: '${_notifs?.items.length ?? 0} notifikasi terakhir',
+                  onTap: _openInbox,
+                ),
+              ),
+            ],
+          ),
+
+          const SectionTitle('Aktivitas Terbaru'),
+
+          DashboardCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: activities.isEmpty
+                ? const ListTile(
+                    leading: Icon(Icons.schedule),
+                    title: Text('Belum ada aktivitas'),
+                    subtitle: Text(
+                      'Pesan & notifikasi terbaru akan muncul di sini',
+                    ),
+                  )
+                : Column(
+                    children: [
+                      for (final activity in activities)
+                        ActivityTile(
+                          activity: activity,
+                          onTap: () => _openActivity(activity),
+                        ),
+                    ],
+                  ),
+          ),
+
+          const SectionTitle('Aksi Cepat'),
+
+          Row(
+            children: [
+              Expanded(
+                child: QuickAction(
+                  icon: Icons.edit_note,
+                  label: 'Ubah\nProfil',
+                  onTap: () => _openProfile(profile),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: QuickAction(
+                  icon: Icons.inbox_outlined,
+                  label: 'Kotak\nMasuk',
+                  onTap: _openInbox,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: QuickAction(
+                  icon: Icons.add_comment_outlined,
+                  label: 'Chat\nBaru',
+                  onTap: () => _go(const ContactsScreen()),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: QuickAction(
+                  icon: Icons.done_all,
+                  label: 'Tandai\nDibaca',
+                  onTap: _markAllRead,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _header(UserProfile profile) {
+    final photo = profile.photoUrl ?? widget.user.photoURL;
+    final firstName = profile.displayName.split(' ').first;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => _openProfile(profile),
+      child: Row(
+        children: [
+          photo != null
+              ? CircleAvatar(radius: 30, backgroundImage: NetworkImage(photo))
+              : ChatAvatar(
+                  name: profile.displayName,
+                  seed: profile.id,
+                  radius: 30,
+                ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Halo, $firstName',
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  profile.isComplete
+                      ? '${profile.nim} • ${profile.prodi}'
+                      : 'Lengkapi profil Anda (NIM & prodi) →',
+                  style: TextStyle(
+                    color: profile.isComplete
+                        ? Colors.black54
+                        : Colors.orange.shade800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

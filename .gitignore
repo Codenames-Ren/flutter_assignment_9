@@ -50,3 +50,4 @@ app.*.map.json
 # Firebase Configuration
 lib/firebase_options.dart
 backend/service-account.json
+kampus_notif.sql
